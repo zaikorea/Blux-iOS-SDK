@@ -50,7 +50,7 @@ iOS는 자동 등록 메커니즘이 없어 호스트 앱이 명시적으로 다
 feat / fix / refactor / build / ci / test / chore / docs / feat(example)
 ```
 
-이슈/PR 번호는 끝에 ` (#NN)`. PR 템플릿은 [.github/pull_request_template.md](.github/pull_request_template.md). CODEOWNERS: `@geongun20 @silvermanseoul @NoMoreViolence`.
+이슈/PR 번호는 끝에 ` (#NN)`. PR 템플릿은 [.github/pull_request_template.md](.github/pull_request_template.md). CODEOWNERS: `@geongun20 @NoMoreViolence`.
 
 ## 추가 컨텍스트
 
