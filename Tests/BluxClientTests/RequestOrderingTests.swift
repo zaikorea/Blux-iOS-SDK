@@ -75,30 +75,17 @@ final class RequestOrderingTests: XCTestCase {
         XCTAssertNil(SdkConfig.userIdInUserDefaults)
     }
 
-    // 대기 중에 signOut으로 버려진 signIn도 completion을 받는다. 받지 못하면 completion을 기다리는
-    // 호스트 앱의 로그인 흐름이 멈춘다.
-    func testSignInDroppedBySignOutReportsError() {
-        let finishInitialize = holdQueue()
-        let signedIn = expectation(description: "signIn completion")
-        var signInError: NSError?
-
-        BluxClient.signIn(userId: "member") { error in
-            signInError = error
-            signedIn.fulfill()
-        }
+    // signOut은 대기 중인 요청을 버리지 않는다. sign-out도 큐로 나가므로 앞선 요청은 그보다 먼저,
+    // 이전 유저의 bluxId로 나간다. 버리면 로그아웃 직전에 바꾼 수신 동의가 서버에 가지 않는다.
+    func testUserPropertiesSetRightBeforeSignOutAreSentBeforeSignOut() {
+        BluxClient.setUserPropertiesData(userProperties: ["marketing_notification_consent": false])
         BluxClient.signOut()
 
-        wait(for: [signedIn], timeout: 15.0)
-        XCTAssertEqual(signInError?.domain, "BluxClient")
-
-        finishInitialize()
         waitForEventQueueToDrain()
-        XCTAssertEqual(pathsAfterBluxUsers(), ["stored/sign-out"])
+        XCTAssertEqual(pathsAfterBluxUsers(), ["stored/update-properties", "stored/sign-out"])
     }
 
-    // 푸시 토큰은 디바이스의 것이다. 로그인하지 않은 실행마다 signOut을 부르는 앱에서 토큰 갱신이
-    // 함께 버려지면 그 디바이스는 푸시를 받지 못한다.
-    func testPushTokenUpdateSurvivesSignOutWhileUserPropertiesAreDropped() {
+    func testRequestsWaitingBeforeSignOutAreSentBeforeSignOut() {
         let finishInitialize = holdQueue()
 
         DeviceService.updatePushToken("token")
@@ -107,7 +94,30 @@ final class RequestOrderingTests: XCTestCase {
         finishInitialize()
 
         waitForEventQueueToDrain()
-        XCTAssertEqual(pathsAfterBluxUsers(), ["stored/devices/device", "stored/sign-out"])
+        XCTAssertEqual(
+            pathsAfterBluxUsers(),
+            ["stored/devices/device", "stored/update-properties", "stored/sign-out"]
+        )
+    }
+
+    func testSignInWaitingBeforeSignOutIsSentFirstAndSignOutUsesItsBluxId() {
+        let finishInitialize = holdQueue()
+        let signedIn = expectation(description: "signIn completion")
+        StubURLProtocol.respond(toPathSuffix: "/sign-in", bluxId: "member-blux-id")
+        StubURLProtocol.respond(toPathSuffix: "/sign-out", bluxId: "anonymous-blux-id")
+
+        BluxClient.signIn(userId: "member") { error in
+            XCTAssertNil(error)
+            signedIn.fulfill()
+        }
+        BluxClient.signOut()
+        finishInitialize()
+
+        wait(for: [signedIn], timeout: 15.0)
+        waitForEventQueueToDrain()
+        XCTAssertEqual(pathsAfterBluxUsers(), ["stored/sign-in", "member-blux-id/sign-out"])
+        XCTAssertEqual(SdkConfig.bluxIdInUserDefaults, "anonymous-blux-id")
+        XCTAssertNil(SdkConfig.userIdInUserDefaults)
     }
 
     func testUserPropertiesWaitingInQueueUseBluxIdStoredWhenTheyRun() {

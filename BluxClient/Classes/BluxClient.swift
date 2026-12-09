@@ -172,6 +172,8 @@ struct UpdatePropertiesBody: Codable {
             return
         }
         isActivated = true
+        // credential 변경이나 실패 뒤 재시도로 initialize를 다시 보낼 때도, 응답 전 요청이 낡은 ID로 나가지 않게 한다.
+        EventQueue.shared.waitForInitialize()
 
         let savedDeviceId = SdkConfig.deviceIdInUserDefaults
         Logger.verbose(
@@ -297,9 +299,8 @@ struct UpdatePropertiesBody: Codable {
         // 이전 유저에게 표시 중이던 인앱 메시지를 닫고 대기 큐도 비운다.
         InappService.dismissCurrentInApp()
         InappService.clearInappQueue()
-        // 이전 유저의 대기 중인 이벤트 태스크를 drop해 새 anonymous identity로 실행되지 않도록 한다.
-        EventQueue.shared.clearPending()
-
+        // EventQueue는 비우지 않는다. sign-out도 큐로 나가므로, 먼저 부른 요청은 sign-out 응답 전에
+        // 이전 유저의 bluxId로 나간다. 비우면 로그아웃 직전에 바꾼 유저 속성이 서버에 가지 않는다.
         EventQueue.shared.addEvent { done in
             guard
                 let clientId = SdkConfig.clientIdInUserDefaults,

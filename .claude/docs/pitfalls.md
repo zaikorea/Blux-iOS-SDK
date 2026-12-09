@@ -6,17 +6,18 @@
 
 signOut → 다른 user signIn / hybrid 앱 페이지 전환 재초기화 / stage 전환 후 재초기화 시, 이전 세션의 정적 상태가 새 세션에 새면서 attribution 오염 + 잘못된 인앱 표시.
 
-[BluxClient.swift](../../BluxClient/Classes/BluxClient.swift) `initialize`(credential 변경 분기) + `signOut` **양쪽에 똑같이** 5종 drain:
+[BluxClient.swift](../../BluxClient/Classes/BluxClient.swift) `initialize`(credential 변경 분기) + `signOut` **양쪽에 똑같이** 4종 drain:
 
 ```swift
 EventHandlers.unhandledNotification = nil
 EventService.clearPendingBatch()
 InappService.dismissCurrentInApp()
 InappService.clearInappQueue()
-EventQueue.shared.clearPending()
 ```
 
-credential 변경 시 추가: `isActivated = false`, `ColdStartNotificationManager.reset()`, `clientId` 달라졌으면 `deviceId` 폐기.
+credential 변경 시 추가: `EventQueue.shared.clearPending()`, `isActivated = false`, `ColdStartNotificationManager.reset()`, `clientId` 달라졌으면 `deviceId` 폐기.
+
+`EventQueue.shared.clearPending()`은 signOut에도 있었지만 뺐다(#8). sign-out 요청이 큐 밖에서 나가던 때는 큐에 남은 이벤트가 sign-out 응답 뒤에 새 bluxId로 나갈 수 있어 비워야 했다. 지금은 sign-out도 큐로 나가 앞선 태스크가 이전 유저의 bluxId로 먼저 나간다.
 
 **금지**: 한쪽에만 추가. 새 정적 슬롯은 **양쪽 + `SdkStateGuard`까지 세 곳**에 등록.
 
@@ -94,6 +95,8 @@ signIn, signOut, 유저 속성, 푸시 토큰 요청이 `initialize` 응답을 �
 
 - bluxId가 들어가는 요청을 큐 밖에서 보내기.
 - ID나 body를 큐에 넣기 전에 읽어 두기. `BluxDeviceInfo`는 만들 때 bluxId를 읽으므로 태스크 안에서 만든다.
-- completion을 받는 태스크를 `onDropped` 없이 넣기. signOut이나 initialize 실패로 버려지면 호출자가 응답을 받지 못해, completion을 기다리는 호스트 앱의 로그인 흐름이 멈춘다.
-- 푸시 토큰 요청에서 `survivesSessionBoundary`를 빼기. 로그인하지 않은 실행마다 signOut을 부르는 앱에서 토큰 갱신이 함께 버려진다.
+- completion을 받는 태스크를 `onDropped` 없이 넣기. credential 변경이나 initialize 실패로 버려지면 호출자가 응답을 받지 못해, completion을 기다리는 호스트 앱의 로그인 흐름이 멈춘다.
+- signOut에서 `EventQueue.shared.clearPending()` 부르기. 유저 속성 요청이 큐에 있으므로, `setUserProperties` 바로 뒤에 `signOut`을 부르면 속성 요청(예: 수신 동의 철회)이 에러 없이 버려진다. 큐가 비어 있어도 태스크가 실행을 시작하기 전에 지워진다.
+- 푸시 토큰 요청에서 `survivesCredentialChange`를 빼기. credential이 바뀔 때 토큰 갱신이 함께 버려진다.
 - initialize 실패 분기에서 큐 처리를 빼기. 지난 실행의 ID가 있으면 큐를 열어 그 ID로 보내고(이 변경 전의 동작), 없으면 `notifyInitializeFailed()`로 대기 중인 signIn에 실패를 알린다.
+- initialize 요청을 보내는 곳에서 `waitForInitialize()`를 빼기. credential 변경이나 실패 뒤 재시도로 initialize를 다시 보내는 동안 큐가 열려 있으면, 그 응답 전 요청이 낡은 ID로 나간다.
