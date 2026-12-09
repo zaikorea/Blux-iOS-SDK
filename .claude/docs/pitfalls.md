@@ -83,3 +83,17 @@ WebView 브릿지 환경에서 페이지 전환마다 `initialize`가 재호출�
 [SdkConfig.swift](../../BluxClient/Classes/SdkConfig.swift)의 `notificationUrlOpenOptions`는 App Group `UserDefaults`에 raw Int로 영속. 콜드 스타트 후에도 호스트가 설정한 값 유지. 옵션 저장/복원 경로 변경 시 `BluxClientTests.testSetNotificationUrlOpenOptionsPersists`로 락-인.
 
 **금지**: 메모리 변수만으로 단순화 — process kill → 콜드 스타트에서 기본값으로 리셋 회귀.
+
+## 8. 저장된 bluxId로 initialize 응답 전에 보낸 요청 (BLX-1937)
+
+signIn, signOut, 유저 속성, 푸시 토큰 요청이 `initialize` 응답을 기다리지 않고 UserDefaults에 저장된 bluxId로 바로 나갔다. 익명 유저는 서버에서 생성 7일 뒤 지워지므로, 7일 넘게 열지 않은 앱은 실행 직후의 이 요청들이 전부 400(`BluxUser not found`)으로 끝났다. 그 실행에서는 회원 식별이 되지 않고, initialize가 새로 만든 유저에 푸시 토큰도 붙지 않는다. 한 고객사 iOS 앱에서 22시간 동안 sign-in 355건, 푸시 토큰 갱신 2,720건이 이렇게 실패했다.
+
+**해결**: bluxId가 경로에 들어가는 요청은 모두 [`EventQueue.shared.addEvent`](../../BluxClient/Classes/EventQueue.swift) 안에서 보낸다. 큐는 initialize 응답 전에는 실행하지 않고 한 번에 하나만 실행하므로, 앞선 signIn, signOut 응답이 bluxId를 바꾼 뒤에 다음 요청이 그 값을 읽는다.
+
+**금지**:
+
+- bluxId가 들어가는 요청을 큐 밖에서 보내기.
+- ID나 body를 큐에 넣기 전에 읽어 두기. `BluxDeviceInfo`는 만들 때 bluxId를 읽으므로 태스크 안에서 만든다.
+- completion을 받는 태스크를 `onDropped` 없이 넣기. signOut이나 initialize 실패로 버려지면 호출자가 응답을 받지 못해, completion을 기다리는 호스트 앱의 로그인 흐름이 멈춘다.
+- 푸시 토큰 요청에서 `survivesSessionBoundary`를 빼기. 로그인하지 않은 실행마다 signOut을 부르는 앱에서 토큰 갱신이 함께 버려진다.
+- initialize 실패 분기에서 큐 처리를 빼기. 지난 실행의 ID가 있으면 큐를 열어 그 ID로 보내고(이 변경 전의 동작), 없으면 `notifyInitializeFailed()`로 대기 중인 signIn에 실패를 알린다.

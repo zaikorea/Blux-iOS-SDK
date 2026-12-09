@@ -83,38 +83,48 @@ enum DeviceService {
         }
     }
 
-    /// Update device data such as key and value pair
-    /// - Parameters:
-    ///   - body: Data key & value
-    static func updatePushToken<T: Codable>(
-        body: T,
+    /// 디바이스의 푸시 토큰을 갱신한다. 요청은 initialize 응답 뒤에 보낸다.
+    ///
+    /// 토큰은 유저가 아니라 디바이스의 것이라 signOut이 대기 중인 요청을 비워도 남기고,
+    /// bluxId는 보낼 때 읽어 signIn·signOut이 바꾼 유저로 보낸다.
+    /// - Parameter pushToken: APNs 토큰. 알림 권한이 없으면 nil을 보내 서버의 토큰을 지운다.
+    static func updatePushToken(
+        _ pushToken: String?,
         completion: @escaping (Result<BluxDeviceResponse, Error>) -> Void = { _ in }
     ) {
-        guard let clientId = SdkConfig.clientIdInUserDefaults,
-              let bluxId = SdkConfig.bluxIdInUserDefaults,
-              let deviceId = SdkConfig.deviceIdInUserDefaults
-        else {
-            completion(.failure(NSError(domain: "DeviceService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Required IDs not found"])))
-            return
-        }
-
-        HTTPClient.shared.put(
-            path: "/applications/" + clientId + "/blux-users/" + bluxId
-                + "/devices/" + deviceId,
-            body: body
-        ) { (response: BluxDeviceResponse?, error) in
-            if let error = error {
-                Logger.error("Failed to update device. - \(error)")
-                completion(.failure(error))
+        EventQueue.shared.addEvent(survivesSessionBoundary: true) { done in
+            guard let clientId = SdkConfig.clientIdInUserDefaults,
+                  let bluxId = SdkConfig.bluxIdInUserDefaults,
+                  let deviceId = SdkConfig.deviceIdInUserDefaults
+            else {
+                completion(.failure(NSError(domain: "DeviceService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Required IDs not found"])))
+                done()
                 return
             }
 
-            if let bluxDeviceResponse = response {
-                Logger.verbose("Update device request success.")
-                Logger.verbose("Blux ID: \(bluxDeviceResponse.bluxId).")
-                completion(.success(bluxDeviceResponse))
-            } else {
-                completion(.failure(NSError(domain: "DeviceService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Unexpected response"])))
+            let body = getBluxDeviceInfo()
+            body.pushToken = pushToken
+
+            HTTPClient.shared.put(
+                path: "/applications/" + clientId + "/blux-users/" + bluxId
+                    + "/devices/" + deviceId,
+                body: body
+            ) { (response: BluxDeviceResponse?, error) in
+                defer { done() }
+
+                if let error = error {
+                    Logger.error("Failed to update device. - \(error)")
+                    completion(.failure(error))
+                    return
+                }
+
+                if let bluxDeviceResponse = response {
+                    Logger.verbose("Update device request success.")
+                    Logger.verbose("Blux ID: \(bluxDeviceResponse.bluxId).")
+                    completion(.success(bluxDeviceResponse))
+                } else {
+                    completion(.failure(NSError(domain: "DeviceService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Unexpected response"])))
+                }
             }
         }
     }

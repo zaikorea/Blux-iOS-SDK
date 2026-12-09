@@ -75,16 +75,16 @@ final class DeviceServiceTests: XCTestCase {
     // MARK: - updatePushToken 사전조건
 
     func testUpdatePushTokenFailsWhenNoIds() {
-        struct DummyBody: Codable { let push_token: String? }
-        let exp = expectation(description: "updatePushToken fails fast")
+        EventQueue.shared.setInitialized()
+        let exp = expectation(description: "updatePushToken fails without IDs")
         var capturedResult: Result<BluxDeviceResponse, Error>?
 
-        DeviceService.updatePushToken(body: DummyBody(push_token: nil)) { result in
+        DeviceService.updatePushToken(nil) { result in
             capturedResult = result
             exp.fulfill()
         }
 
-        wait(for: [exp], timeout: 2.0)
+        wait(for: [exp], timeout: 15.0)
         guard case .failure = capturedResult else {
             XCTFail("Expected failure when IDs are missing")
             return

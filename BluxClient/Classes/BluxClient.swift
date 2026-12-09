@@ -199,6 +199,13 @@ struct UpdatePropertiesBody: Codable {
             case let .failure(error):
                 isActivated = false
                 Logger.error("Failed to initialize device: \(error).")
+                // 응답을 받지 못했다. 지난 실행의 ID가 있으면 대기 중인 요청을 그 ID로 보내고,
+                // 없으면 보낼 수 없으므로 대기 중인 signIn에 실패를 알린다.
+                if hasStoredIds {
+                    EventQueue.shared.setInitialized()
+                } else {
+                    EventQueue.shared.notifyInitializeFailed()
+                }
                 completion(error as NSError)
             }
         }
@@ -218,32 +225,59 @@ struct UpdatePropertiesBody: Codable {
         SdkConfig.inAppUrlOpenOptions = options
     }
 
+    /// bluxId와 deviceId가 저장돼 있는지. 둘 다 있어야 유저에 묶인 요청을 보낼 수 있다.
+    private static var hasStoredIds: Bool {
+        SdkConfig.bluxIdInUserDefaults != nil && SdkConfig.deviceIdInUserDefaults != nil
+    }
+
+    private static func signInError(_ description: String) -> NSError {
+        NSError(domain: "BluxClient", code: -1, userInfo: [NSLocalizedDescriptionKey: description])
+    }
+
     /// Set userId of the device
+    ///
+    /// 요청은 initialize 응답 뒤에, 먼저 부른 signIn·signOut이 끝난 뒤에 보낸다.
     @objc public static func signIn(userId: String, completion: @escaping ((NSError?) -> Void) = { _ in }) {
-        guard
-            let clientId = SdkConfig.clientIdInUserDefaults,
-            let bluxId = SdkConfig.bluxIdInUserDefaults,
-            let deviceId = SdkConfig.deviceIdInUserDefaults
-        else {
-            completion(NSError(domain: "BluxClient", code: -1, userInfo: [NSLocalizedDescriptionKey: "Required IDs not found"]))
+        // initialize를 부르지 않았거나 실패했고 지난 실행의 ID도 없으면, 기다려도 보낼 ID가 생기지 않는다.
+        if !isActivated, !hasStoredIds {
+            completion(signInError("Required IDs not found"))
             return
         }
 
-        let body = DeviceService.getBluxDeviceInfo()
-        body.userId = userId
-        body.deviceId = deviceId
-
-        HTTPClient.shared.put(
-            path: "/applications/" + clientId + "/blux-users/" + bluxId
-                + "/sign-in", body: body
-        ) { (response: BluxDeviceResponse?, error) in
-            if let error = error {
-                Logger.error("Failed to request sign-in. - \(error)")
-                completion(NSError(domain: "BluxClient", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to request sign-in. - \(error)"]))
+        EventQueue.shared.addEvent(onDropped: {
+            completion(signInError("Sign-in was dropped before it was sent."))
+        }) { done in
+            guard
+                let clientId = SdkConfig.clientIdInUserDefaults,
+                let bluxId = SdkConfig.bluxIdInUserDefaults,
+                let deviceId = SdkConfig.deviceIdInUserDefaults
+            else {
+                completion(signInError("Required IDs not found"))
+                done()
                 return
             }
 
-            if let bluxDeviceResponse = response {
+            let body = DeviceService.getBluxDeviceInfo()
+            body.userId = userId
+            body.deviceId = deviceId
+
+            HTTPClient.shared.put(
+                path: "/applications/" + clientId + "/blux-users/" + bluxId
+                    + "/sign-in", body: body
+            ) { (response: BluxDeviceResponse?, error) in
+                defer { done() }
+
+                if let error = error {
+                    Logger.error("Failed to request sign-in. - \(error)")
+                    completion(signInError("Failed to request sign-in. - \(error)"))
+                    return
+                }
+
+                guard let bluxDeviceResponse = response else {
+                    completion(signInError("Unexpected response"))
+                    return
+                }
+
                 DeviceService.replaceBluxId(bluxDeviceResponse.bluxId)
                 SdkConfig.userIdInUserDefaults = userId
                 Logger.verbose("Signin request success.")
@@ -266,39 +300,41 @@ struct UpdatePropertiesBody: Codable {
         // 이전 유저의 대기 중인 이벤트 태스크를 drop해 새 anonymous identity로 실행되지 않도록 한다.
         EventQueue.shared.clearPending()
 
-        guard
-            let clientId = SdkConfig.clientIdInUserDefaults,
-            let bluxId = SdkConfig.bluxIdInUserDefaults,
-            let deviceId = SdkConfig.deviceIdInUserDefaults
-        else { return }
-
-        let body = DeviceService.getBluxDeviceInfo()
-        body.deviceId = deviceId
-
-        HTTPClient.shared.put(
-            path: "/applications/" + clientId + "/blux-users/" + bluxId
-                + "/sign-out", body: body
-        ) { (response: BluxDeviceResponse?, error) in
-            if let error = error {
-                Logger.error("Failed to request sign-out. - \(error)")
+        EventQueue.shared.addEvent { done in
+            guard
+                let clientId = SdkConfig.clientIdInUserDefaults,
+                let bluxId = SdkConfig.bluxIdInUserDefaults,
+                let deviceId = SdkConfig.deviceIdInUserDefaults
+            else {
+                done()
                 return
             }
 
-            if let bluxDeviceResponse = response {
-                DeviceService.replaceBluxId(bluxDeviceResponse.bluxId)
-                SdkConfig.userIdInUserDefaults = nil
-                Logger.verbose("Signout request success.")
-                Logger.verbose("Blux ID: \(bluxDeviceResponse.bluxId).")
+            let body = DeviceService.getBluxDeviceInfo()
+            body.deviceId = deviceId
+
+            HTTPClient.shared.put(
+                path: "/applications/" + clientId + "/blux-users/" + bluxId
+                    + "/sign-out", body: body
+            ) { (response: BluxDeviceResponse?, error) in
+                defer { done() }
+
+                if let error = error {
+                    Logger.error("Failed to request sign-out. - \(error)")
+                    return
+                }
+
+                if let bluxDeviceResponse = response {
+                    DeviceService.replaceBluxId(bluxDeviceResponse.bluxId)
+                    SdkConfig.userIdInUserDefaults = nil
+                    Logger.verbose("Signout request success.")
+                    Logger.verbose("Blux ID: \(bluxDeviceResponse.bluxId).")
+                }
             }
         }
     }
 
     public static func setUserPropertiesData(userProperties: [String: Any?]) {
-        guard
-            let clientId = SdkConfig.clientIdInUserDefaults,
-            let bluxId = SdkConfig.bluxIdInUserDefaults
-        else { return }
-
         var processedProperties: [String: CustomValue] = [:]
 
         for (key, value) in userProperties {
@@ -307,21 +343,39 @@ struct UpdatePropertiesBody: Codable {
             }
         }
 
-        let body = UpdatePropertiesBody(userProperties: processedProperties)
+        updateProperties(
+            UpdatePropertiesBody(userProperties: processedProperties),
+            requestName: "SetUserProperties"
+        )
+    }
 
-        HTTPClient.shared.put(
-            path: "/applications/" + clientId + "/blux-users/" + bluxId + "/update-properties",
-            body: body
-        ) { (response: BluxDeviceResponse?, error) in
-            if let error = error {
-                Logger.error("Failed to send request.")
-                Logger.error("Error: \(error)")
+    /// 유저 속성 갱신 요청을 큐에 넣는다. bluxId는 보낼 때 읽는다.
+    private static func updateProperties(_ body: UpdatePropertiesBody, requestName: String) {
+        EventQueue.shared.addEvent { done in
+            guard
+                let clientId = SdkConfig.clientIdInUserDefaults,
+                let bluxId = SdkConfig.bluxIdInUserDefaults
+            else {
+                done()
                 return
             }
 
-            if let bluxDeviceResponse = response {
-                Logger.verbose("SetUserProperties request success.")
-                Logger.verbose("Blux ID: \(bluxDeviceResponse.bluxId).")
+            HTTPClient.shared.put(
+                path: "/applications/" + clientId + "/blux-users/" + bluxId + "/update-properties",
+                body: body
+            ) { (response: BluxDeviceResponse?, error) in
+                defer { done() }
+
+                if let error = error {
+                    Logger.error("Failed to send request.")
+                    Logger.error("Error: \(error)")
+                    return
+                }
+
+                if let bluxDeviceResponse = response {
+                    Logger.verbose("\(requestName) request success.")
+                    Logger.verbose("Blux ID: \(bluxDeviceResponse.bluxId).")
+                }
             }
         }
     }
@@ -352,11 +406,6 @@ struct UpdatePropertiesBody: Codable {
     public static func setCustomUserProperties(
         customUserProperties: [String: Any?]
     ) {
-        guard
-            let clientId = SdkConfig.clientIdInUserDefaults,
-            let bluxId = SdkConfig.bluxIdInUserDefaults
-        else { return }
-
         var processedCustomProperties: [String: CustomValue] = [:]
 
         for (key, value) in customUserProperties {
@@ -372,23 +421,10 @@ struct UpdatePropertiesBody: Codable {
             }
         }
 
-        let body = UpdatePropertiesBody(customUserProperties: processedCustomProperties)
-
-        HTTPClient.shared.put(
-            path: "/applications/" + clientId + "/blux-users/" + bluxId + "/update-properties",
-            body: body
-        ) { (response: BluxDeviceResponse?, error) in
-            if let error = error {
-                Logger.error("Failed to send request.")
-                Logger.error("Error: \(error)")
-                return
-            }
-
-            if let bluxDeviceResponse = response {
-                Logger.verbose("SetCustomUserProperties request success.")
-                Logger.verbose("Blux ID: \(bluxDeviceResponse.bluxId).")
-            }
-        }
+        updateProperties(
+            UpdatePropertiesBody(customUserProperties: processedCustomProperties),
+            requestName: "SetCustomUserProperties"
+        )
     }
 
     public static func sendRequestData(_ events: [Event]) {
@@ -517,10 +553,7 @@ struct UpdatePropertiesBody: Codable {
                 if granted {
                     UIApplication.shared.registerForRemoteNotifications()
                 } else {
-                    let body = DeviceService.getBluxDeviceInfo()
-                    body.pushToken = nil
-
-                    DeviceService.updatePushToken(body: body)
+                    DeviceService.updatePushToken(nil)
                 }
             }
         }

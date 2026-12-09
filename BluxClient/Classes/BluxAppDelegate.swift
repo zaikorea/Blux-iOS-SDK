@@ -29,12 +29,7 @@ import UIKit
                 return
             }
 
-            if let _ = SdkConfig.deviceIdInUserDefaults {
-                let body = DeviceService.getBluxDeviceInfo()
-                body.pushToken = pushToken
-
-                DeviceService.updatePushToken(body: body)
-            }
+            DeviceService.updatePushToken(pushToken)
         }
     }
 
