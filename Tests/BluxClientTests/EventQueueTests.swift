@@ -218,7 +218,7 @@ final class EventQueueTests: XCTestCase {
 
         queue.addEvent(onDropped: { dropped.fulfill() }) { done in done() }
         queue.addEvent { plainRan.fulfill() }
-        queue.addEvent(survivesSessionBoundary: true) { done in
+        queue.addEvent(survivesCredentialChange: true) { done in
             survivingRan.fulfill()
             done()
         }
@@ -229,5 +229,27 @@ final class EventQueueTests: XCTestCase {
         queue.setInitialized()
         wait(for: [survivingRan], timeout: 15.0)
         wait(for: [plainRan], timeout: 0.3)
+    }
+
+    // initialize를 다시 보내는 동안(credential 변경, 실패 뒤 재시도)에도 응답 전에는 실행하지 않는다.
+    func testWaitForInitializeHoldsTasksUntilNextInitializeResponse() {
+        let queue = EventQueue()
+        queue.setInitialized()
+        queue.waitForInitialize()
+
+        var didRun = false
+        let ran = expectation(description: "task ran")
+        queue.addEvent {
+            didRun = true
+            ran.fulfill()
+        }
+
+        let settled = expectation(description: "queue settled")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { settled.fulfill() }
+        wait(for: [settled], timeout: 15.0)
+        XCTAssertFalse(didRun, "Tasks must not run before the new initialize responds")
+
+        queue.setInitialized()
+        wait(for: [ran], timeout: 15.0)
     }
 }

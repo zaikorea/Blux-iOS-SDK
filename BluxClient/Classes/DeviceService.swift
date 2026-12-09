@@ -85,14 +85,14 @@ enum DeviceService {
 
     /// 디바이스의 푸시 토큰을 갱신한다. 요청은 initialize 응답 뒤에 보낸다.
     ///
-    /// 토큰은 유저가 아니라 디바이스의 것이라 signOut이 대기 중인 요청을 비워도 남기고,
-    /// bluxId는 보낼 때 읽어 signIn·signOut이 바꾼 유저로 보낸다.
+    /// 토큰은 유저가 아니라 디바이스의 것이라 credential이 바뀌어 대기 중인 요청을 비워도 남기고,
+    /// bluxId는 보낼 때 읽어 initialize·signIn·signOut이 바꾼 유저로 보낸다.
     /// - Parameter pushToken: APNs 토큰. 알림 권한이 없으면 nil을 보내 서버의 토큰을 지운다.
     static func updatePushToken(
         _ pushToken: String?,
         completion: @escaping (Result<BluxDeviceResponse, Error>) -> Void = { _ in }
     ) {
-        EventQueue.shared.addEvent(survivesSessionBoundary: true) { done in
+        EventQueue.shared.addEvent(survivesCredentialChange: true) { done in
             guard let clientId = SdkConfig.clientIdInUserDefaults,
                   let bluxId = SdkConfig.bluxIdInUserDefaults,
                   let deviceId = SdkConfig.deviceIdInUserDefaults
