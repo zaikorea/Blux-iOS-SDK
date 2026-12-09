@@ -96,6 +96,9 @@ final class BluxWebSdkBridgeTests: XCTestCase {
         HTTPClient.shared.setStage(.local)
         UpdatePropertiesURLProtocol.reset()
         XCTAssertTrue(URLProtocol.registerClass(UpdatePropertiesURLProtocol.self))
+        // 유저 속성 요청은 initialize 응답 뒤에 나간다.
+        EventQueue.shared.setInitialized()
+        waitForEventQueueToDrain()
         bridge = BluxWebSdkBridge()
     }
 
@@ -320,7 +323,7 @@ final class BluxWebSdkBridgeTests: XCTestCase {
             ]
         ]
         bridge.handle(scriptMessageBody: body)
-        // BluxClient IDs가 없어 direct setter가 early return한다. Bridge가 dictionary를
+        // BluxClient IDs가 없어 큐에서 요청 없이 끝난다. Bridge가 dictionary를
         // 그대로 허용하고 크래시 없이 dispatch하는지만 검증한다.
     }
 

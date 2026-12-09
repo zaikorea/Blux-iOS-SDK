@@ -91,7 +91,7 @@ final class BluxClientTests: XCTestCase {
 
     // MARK: - setUserPropertiesData / setCustomUserProperties 사전조건
 
-    func testSetUserPropertiesDataReturnsEarlyWhenNoIds() {
+    func testSetUserPropertiesDataDoesNotCrashWhenNoIds() {
         BluxClient.setUserPropertiesData(userProperties: ["k": "v"])
     }
 
@@ -100,7 +100,7 @@ final class BluxClientTests: XCTestCase {
         BluxClient.setUserProperties(userProperties: props)
     }
 
-    func testSetCustomUserPropertiesReturnsEarlyWhenNoIds() {
+    func testSetCustomUserPropertiesDoesNotCrashWhenNoIds() {
         BluxClient.setCustomUserProperties(customUserProperties: ["k": "v"])
     }
 

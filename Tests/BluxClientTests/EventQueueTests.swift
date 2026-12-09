@@ -166,4 +166,68 @@ final class EventQueueTests: XCTestCase {
         EventQueue.shared.addEvent { exp.fulfill() }
         wait(for: [exp], timeout: 15.0)
     }
+
+    // MARK: - initialize 전 상태 (새 큐)
+
+    func testTasksWaitUntilInitialized() {
+        let queue = EventQueue()
+        var didRun = false
+        let ran = expectation(description: "task ran")
+        queue.addEvent {
+            didRun = true
+            ran.fulfill()
+        }
+
+        let settled = expectation(description: "queue settled")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { settled.fulfill() }
+        wait(for: [settled], timeout: 15.0)
+        XCTAssertFalse(didRun, "Tasks must not run before initialize responds")
+
+        queue.setInitialized()
+        wait(for: [ran], timeout: 15.0)
+    }
+
+    // initialize가 실패하면 signIn의 completion은 실패를 받아야 하고, 이벤트는 다음 initialize 성공 때 나가야 한다.
+    func testNotifyInitializeFailedDropsOnlyTasksWithWaitingCaller() {
+        let queue = EventQueue()
+        let dropped = expectation(description: "caller notified")
+        let awaitedRan = expectation(description: "awaited task ran")
+        awaitedRan.isInverted = true
+        let plainRan = expectation(description: "plain task ran")
+
+        queue.addEvent(onDropped: { dropped.fulfill() }) { done in
+            awaitedRan.fulfill()
+            done()
+        }
+        queue.addEvent { plainRan.fulfill() }
+
+        queue.notifyInitializeFailed()
+        wait(for: [dropped], timeout: 15.0)
+
+        queue.setInitialized()
+        wait(for: [plainRan], timeout: 15.0)
+        wait(for: [awaitedRan], timeout: 0.3)
+    }
+
+    func testClearPendingNotifiesDroppedCallerAndKeepsSurvivingTasks() {
+        let queue = EventQueue()
+        let dropped = expectation(description: "caller notified")
+        let plainRan = expectation(description: "plain task ran")
+        plainRan.isInverted = true
+        let survivingRan = expectation(description: "surviving task ran")
+
+        queue.addEvent(onDropped: { dropped.fulfill() }) { done in done() }
+        queue.addEvent { plainRan.fulfill() }
+        queue.addEvent(survivesSessionBoundary: true) { done in
+            survivingRan.fulfill()
+            done()
+        }
+
+        queue.clearPending()
+        wait(for: [dropped], timeout: 15.0)
+
+        queue.setInitialized()
+        wait(for: [survivingRan], timeout: 15.0)
+        wait(for: [plainRan], timeout: 0.3)
+    }
 }
