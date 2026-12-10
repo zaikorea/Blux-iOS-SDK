@@ -1,0 +1,55 @@
+name: Build Swift package
+description: |
+  체크아웃된 소스를 Swift package로 빌드한다. 고객이 SPM으로 받는 것과 같은 경로다.
+  CI는 테스트까지 돌리고, 릴리스는 태그를 올리기 전에 빌드만 확인한다.
+
+inputs:
+  test:
+    description: "'true'면 iPhone 시뮬레이터에서 단위 테스트도 돌린다"
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Build for iOS device
+      shell: bash
+      run: |
+        set -o pipefail
+        rm -rf .ci-spm-build
+        mkdir -p .ci-spm-build
+        cp Package.swift .ci-spm-build/
+        cp -R BluxClient .ci-spm-build/
+        cp -R Tests .ci-spm-build/
+        cd .ci-spm-build
+
+        # arm64 device triple 빌드 검증. 시뮬레이터(arm64-simulator)와 triple이 달라
+        # device-only 컴파일 break를 따로 잡아준다.
+        xcodebuild -scheme BluxClient \
+          -destination 'generic/platform=iOS' \
+          CODE_SIGNING_ALLOWED=NO build
+
+    - name: Test on iPhone simulator
+      if: inputs.test == 'true'
+      shell: bash
+      working-directory: .ci-spm-build
+      run: |
+        set -o pipefail
+
+        # macos runner에 사전 설치된 첫 iPhone iOS 시뮬레이터를 동적으로 선택해
+        # iPhone 모델/OS 버전 hardcode 없이 미래 runner에서도 그대로 동작.
+        SIMULATOR_ID=$(xcrun simctl list devices available -j \
+          | jq -r '[.devices | to_entries[]
+                    | select(.key | test("iOS"))
+                    | .value[]
+                    | select(.name | startswith("iPhone"))]
+                   | first | .udid')
+        if [ -z "$SIMULATOR_ID" ] || [ "$SIMULATOR_ID" = "null" ]; then
+          echo "No available iPhone Simulator found"
+          xcrun simctl list devices available
+          exit 1
+        fi
+        echo "Using simulator: $SIMULATOR_ID"
+        xcodebuild -scheme BluxClient \
+          -destination "id=$SIMULATOR_ID" \
+          CODE_SIGNING_ALLOWED=NO test

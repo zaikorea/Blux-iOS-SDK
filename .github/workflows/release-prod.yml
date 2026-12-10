@@ -1,5 +1,7 @@
 name: Production Release
 
+# 배포는 태그 push로 끝난다: SPM이 태그로 버전을 받아 간다. CocoaPods Trunk는 2026-12-02부터
+# 새 버전을 받지 않아 등록 단계가 없다.
 on:
   workflow_dispatch:
     inputs:
@@ -27,8 +29,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
-    env:
-      COCOAPODS_DISABLE_STATS: "true"
 
     steps:
       - name: Validate branch and construct version
@@ -86,40 +86,21 @@ jobs:
               echo "Error: Tag $TAG points to a commit with sdkVersion '$TAG_SDK_VERSION', expected '$TAG'."
               exit 1
             fi
-            echo "Tag $TAG already exists and matches expected sdkVersion — resuming from publish step."
+            echo "Tag $TAG already exists and matches expected sdkVersion. Already released, nothing to do."
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Setup Xcode
+        if: steps.tag_state.outputs.exists != 'true'
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: "26.0.1"
 
       - name: Install iOS platform
-        run: xcodebuild -downloadPlatform iOS
-
-      - name: Setup Ruby
-        uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.4.7"
-          bundler-cache: true
-
-      - name: Ensure CocoaPods version
-        run: |
-          CURRENT_POD_VERSION="$(bundle exec pod --version || true)"
-          echo "Current CocoaPods version: $CURRENT_POD_VERSION"
-          if [ "$CURRENT_POD_VERSION" != "1.16.2" ]; then
-            echo "Unexpected CocoaPods version. Expected 1.16.2."
-            exit 1
-          fi
-
-      - name: Show tool versions
-        run: |
-          xcodebuild -version
-          ruby --version
-          bundle exec pod --version
+        if: steps.tag_state.outputs.exists != 'true'
+        uses: ./.github/actions/install-ios-platform
 
       - name: Update sdkVersion
         if: steps.tag_state.outputs.exists != 'true'
@@ -137,6 +118,11 @@ jobs:
 
           echo "Updated sdkVersion: $UPDATED"
 
+      # 태그가 곧 배포이므로, 버전을 올린 소스가 빌드되는지 확인한 뒤에 커밋과 태그를 올린다.
+      - name: Build Swift package
+        if: steps.tag_state.outputs.exists != 'true'
+        uses: ./.github/actions/build-swift-package
+
       - name: Commit version bump
         if: steps.tag_state.outputs.exists != 'true'
         run: |
@@ -145,8 +131,13 @@ jobs:
 
           TAG="${{ steps.version.outputs.tag }}"
           git add BluxClient/Classes/SdkConfig.swift
-          git commit -m "$TAG"
-          git push origin HEAD
+          # 버전 커밋만 올라가고 태그 push가 실패한 실행을 다시 돌리면 바뀐 것이 없다.
+          if git diff --cached --quiet; then
+            echo "sdkVersion is already $TAG on this branch, skipping commit."
+          else
+            git commit -m "$TAG"
+            git push origin HEAD
+          fi
 
       - name: Create and push tag
         if: steps.tag_state.outputs.exists != 'true'
@@ -155,20 +146,3 @@ jobs:
           git tag "$TAG"
           git push origin "$TAG"
           echo "Created and pushed tag: $TAG"
-
-      - name: Checkout existing tag for republish
-        if: steps.tag_state.outputs.exists == 'true'
-        run: git checkout "tags/${{ steps.version.outputs.tag }}"
-
-      - name: Lint podspec
-        run: |
-          BLUX_STAGE=prod bundle exec pod lib lint BluxClient.podspec --allow-warnings --skip-tests
-
-      - name: Publish to CocoaPods
-        uses: ./.github/actions/cocoapods-publish
-        with:
-          podspec: BluxClient.podspec
-          pod-name: BluxClient
-          tag: ${{ steps.version.outputs.tag }}
-          stage: prod
-          trunk-token: ${{ secrets.COCOAPODS_TRUNK_TOKEN }}
