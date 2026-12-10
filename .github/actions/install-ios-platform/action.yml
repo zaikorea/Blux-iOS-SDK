@@ -1,0 +1,23 @@
+name: Install iOS platform
+description: |
+  선택된 Xcode의 iOS 플랫폼을 내려받는다. 실패하면 30초 간격으로 다시 시도한다.
+
+runs:
+  using: composite
+  steps:
+    - name: Download iOS platform
+      shell: bash
+      run: |
+        # macos-26 러너 이미지에는 Xcode 26.0.1용 iOS 플랫폼이 없어 실행마다 내려받는다.
+        # 갓 뜬 러너에서는 첫 시도가 5번에 1번꼴로 "Unable to connect to simulator"(exit 70)로
+        # 끝나고, 시간을 두고 다시 하면 성공한다. 재시도 없이 한 번만 실행하던 릴리스 워크플로가
+        # 이 때문에 실패했으므로, CI와 릴리스가 모두 이 액션을 쓴다.
+        for attempt in 1 2 3 4 5; do
+          if xcodebuild -downloadPlatform iOS; then
+            exit 0
+          fi
+          echo "downloadPlatform attempt $attempt failed, retrying in 30s..."
+          sleep 30
+        done
+        echo "::error::downloadPlatform failed after 5 attempts"
+        exit 1

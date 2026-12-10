@@ -1,6 +1,9 @@
 #!/bin/bash
 #
-# 개인 테스트용 태그 생성 및 CocoaPods 배포 스크립트
+# 개인 테스트용 태그 생성 스크립트
+#
+# 배포는 태그 push로 끝난다: SPM이 태그로 버전을 받아 간다. CocoaPods Trunk는 2026-12-02부터
+# 새 버전을 받지 않아 등록 단계가 없다.
 #
 # 사용법:
 #   ./scripts/release-personal.sh [GITHUB_USERNAME]
@@ -12,8 +15,10 @@
 # 생성되는 태그: BASE_VERSION-USERNAME.YYYYMMDD.COMMIT_HASH
 # 예: BASE_VERSION=0.0.1 → 0.0.1-johndoe.20260225.abc1234
 #
-# 버전 SSoT: SdkConfig.swift의 sdkVersion
-# podspec은 SdkConfig.swift에서 버전을 읽으므로, SdkConfig.swift만 변경하면 됨
+# 버전 SSoT: SdkConfig.swift의 sdkVersion. 태그가 가리키는 소스의 sdkVersion은 BASE_VERSION 그대로다.
+#
+# 받는 쪽: Xcode의 Package Dependencies에서 이 태그를 Exact Version으로 지정하고,
+# stg로 붙이려면 앱(과 NSE)의 Info.plist에 BluxStage=stg를 넣는다.
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -21,7 +26,6 @@ IFS=$'\n\t'
 START_SECONDS=$SECONDS
 
 SDK_CONFIG_PATH="${SDK_CONFIG_PATH:-BluxClient/Classes/SdkConfig.swift}"
-PODSPEC_PATH="${PODSPEC_PATH:-BluxClient.podspec}"
 GITHUB_USERNAME="${1:-}"
 
 die() {
@@ -31,21 +35,6 @@ die() {
 
 require_cmd() {
     command -v "$1" >/dev/null 2>&1 || die "Missing required command: $1"
-}
-
-# CocoaPods trunk: .netrc에 저장된 토큰을 COCOAPODS_TRUNK_TOKEN으로 로드 (한 번만 인증하면 재실행 시 재인증 불필요)
-load_trunk_token() {
-    if [ -n "${COCOAPODS_TRUNK_TOKEN:-}" ]; then
-        return 0
-    fi
-    local netrc="${HOME}/.netrc"
-    if [ -f "$netrc" ] && grep -q "trunk.cocoapods.org" "$netrc" 2>/dev/null; then
-        local token
-        token=$(awk '/machine trunk.cocoapods.org/ { found=1; next } found && /^[[:space:]]*password[[:space:]]+/ { print $2; exit } found && /^[[:space:]]*machine[[:space:]]+/ { exit }' "$netrc" 2>/dev/null)
-        if [ -n "$token" ]; then
-            export COCOAPODS_TRUNK_TOKEN="$token"
-        fi
-    fi
 }
 
 parse_sdk_version() {
@@ -65,7 +54,6 @@ validate_tag() {
 
 require_cmd git
 require_cmd ruby
-require_cmd pod
 
 if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     die "This script must be run inside a git repository."
@@ -77,10 +65,6 @@ fi
 
 if [ ! -f "$SDK_CONFIG_PATH" ]; then
     die "SdkConfig not found: $SDK_CONFIG_PATH"
-fi
-
-if [ ! -f "$PODSPEC_PATH" ]; then
-    die "Podspec not found: $PODSPEC_PATH"
 fi
 
 # SdkConfig.swift에서 BASE_VERSION 읽기 (SSoT)
@@ -158,53 +142,7 @@ if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; t
     die "Remote did not expose tag '$TAG' within ${REMOTE_WAIT_MAX}s. Please retry later."
 fi
 
-# SdkConfig.swift를 풀 태그 버전으로 임시 변경 → EXIT 시 원복
-# podspec은 SdkConfig.swift에서 버전을 읽으므로 별도 변경 불필요
-ORIGINAL_SDK_CONFIG="$(cat "$SDK_CONFIG_PATH")"
-
-cleanup() {
-    printf "%s" "$ORIGINAL_SDK_CONFIG" > "$SDK_CONFIG_PATH"
-    echo "Reverted SdkConfig.swift to ${BASE_VERSION}"
-}
-trap cleanup EXIT
-
-ruby -pi -e "gsub(/^(\s*static var sdkVersion\s*=\s*)\".+\"/, %Q(\\\\1\"${TAG}\"))" "$SDK_CONFIG_PATH"
-
-UPDATED_VERSION="$(parse_sdk_version "$SDK_CONFIG_PATH")"
-if [ "$UPDATED_VERSION" != "$TAG" ]; then
-    die "Failed to update sdkVersion. Expected: $TAG, Got: $UPDATED_VERSION"
-fi
-
-echo "Temporarily updated sdkVersion: ${BASE_VERSION} → ${TAG}"
-echo ""
-
-# pod lib lint: podspec 유효성 + 빌드 검증 (CI의 lint 단계에 대응)
-SKIP_LINT="${SKIP_LINT:-0}"
-if [ "$SKIP_LINT" != "1" ]; then
-    echo "Running pod lib lint (stage=stg)..."
-    BLUX_STAGE=stg pod lib lint "$PODSPEC_PATH" --allow-warnings --skip-tests
-    echo "Lint OK."
-    echo ""
-fi
-
-# CocoaPods 배포: .netrc 토큰 사용으로 매번 재인증 방지
-load_trunk_token
-trunk_exit=0
-trunk_err=$(pod trunk me 2>&1) || trunk_exit=$?
-if [ "$trunk_exit" -ne 0 ]; then
-    echo "$trunk_err" >&2
-    echo "" >&2
-    echo "CocoaPods trunk 인증이 필요하거나 만료되었습니다." >&2
-    echo "한 번만 아래를 실행한 뒤 메일의 인증 링크를 클릭하세요:" >&2
-    echo "  pod trunk register development@zaikorea.org 'Blux'" >&2
-    echo "인증 후 이 스크립트를 다시 실행하면 됩니다." >&2
-    exit 1
-fi
-echo "Publishing to CocoaPods (stage=stg)..."
-BLUX_STAGE=stg pod trunk push "$PODSPEC_PATH" --allow-warnings
-
 echo ""
 echo "=== Done! ==="
 echo "Tag    : $TAG"
-echo "Stage  : stg"
 echo "Elapsed: $((SECONDS - START_SECONDS))s"

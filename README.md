@@ -1,32 +1,16 @@
 # Blux iOS SDK 행동데이터 연동 안내 문서
 
-[![Version](https://img.shields.io/cocoapods/v/BluxClient.svg?style=flat)](https://cocoapods.org/pods/BluxClient)
-[![License](https://img.shields.io/cocoapods/l/BluxClient.svg?style=flat)](https://cocoapods.org/pods/BluxClient)
-[![Platform](https://img.shields.io/cocoapods/p/BluxClient.svg?style=flat)](https://cocoapods.org/pods/BluxClient)
-
 ### Installation
 
-- Blux iOS SDK의 경우 cocoapods package manager를 통해 배포되어 있습니다.
+- Blux iOS SDK는 Swift Package Manager로 배포합니다. CocoaPods 공용 저장소(Trunk)가 2026-12-02부터 새 버전을 받지 않아, 0.6.32부터는 CocoaPods로 설치할 수 없습니다.
 
-#### CocoaPods
+#### Swift Package Manager
 
-- Podfile
-
-```podfile
-// 파일 최상단에 아래 줄을 추가하여 Dynamic Framework를 활성화합니다.
-use_frameworks!
-
-target 'YOUR_PROJECT_NAME' do
-  // 아래 줄 추가
-  pod 'BluxClient', '0.6.11'
-end
-
-// 파일 최하단의 아래 줄 추가
-// 앞서 입력한 Extension의 Product Name을 target 이름으로 설정합니다.
-target 'BluxNotificationServiceExtension' do
-  pod 'BluxClient', '0.6.11'
-end
-```
+1. Xcode에서 **File > Add Package Dependencies...** 를 엽니다.
+2. 검색창에 `https://github.com/zaikorea/Blux-iOS-SDK.git` 을 입력합니다.
+3. **Dependency Rule**을 **Exact Version**으로 두고 사용할 버전을 입력합니다.
+4. `BluxClient`를 앱 타겟에 추가합니다.
+5. 알림 익스텐션 타겟의 **General > Frameworks and Libraries**에도 `BluxClient`를 추가합니다.
 
 ### **Initialize**
 
