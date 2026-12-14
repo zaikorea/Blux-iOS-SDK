@@ -2,7 +2,7 @@
 
 ### Installation
 
-- Blux iOS SDK는 Swift Package Manager로 배포합니다. CocoaPods 공용 저장소(Trunk)가 2026-12-02부터 새 버전을 받지 않아, 0.6.32부터는 CocoaPods로 설치할 수 없습니다.
+- Blux iOS SDK는 Swift Package Manager로 배포합니다. CocoaPods 공용 저장소(Trunk)가 2026-12-02부터 새 버전을 받지 않아, 0.6.32부터는 Trunk에 올라가지 않습니다. CocoaPods를 쓰는 프로젝트는 아래 CocoaPods 항목처럼 git 태그로 받습니다.
 
 #### Swift Package Manager
 
@@ -11,6 +11,14 @@
 3. **Dependency Rule**을 **Exact Version**으로 두고 사용할 버전을 입력합니다.
 4. `BluxClient`를 앱 타겟에 추가합니다.
 5. 알림 익스텐션 타겟의 **General > Frameworks and Libraries**에도 `BluxClient`를 추가합니다.
+
+#### CocoaPods
+
+`Podfile`의 `pod 'BluxClient'` 줄을 모두 아래처럼 바꾸고 `pod install`을 실행합니다. 앱 타겟과 알림 익스텐션 타겟 중 한쪽만 바꾸면 `pod install`이 실패합니다. 버전을 올릴 때는 태그를 바꿉니다.
+
+```ruby
+pod 'BluxClient', :git => 'https://github.com/zaikorea/Blux-iOS-SDK.git', :tag => '0.6.32'
+```
 
 ### **Initialize**
 
