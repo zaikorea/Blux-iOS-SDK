@@ -9,7 +9,8 @@
 Pod::Spec.new do |s|
   s.name             = 'BluxClient'
 
-  # pod trunk push 시 평가 → JSON으로 변환되어 CDN에 배포됨
+  # Trunk에는 올리지 않는다. 앱의 Podfile이 이 레포의 git 태그를 가리키면 CocoaPods가
+  # 그 태그에 있는 이 파일을 읽어 평가한다.
   sdk_config = File.read(File.join(__dir__, 'BluxClient', 'Classes', 'SdkConfig.swift'))
   s.version          = sdk_config[/sdkVersion\s*=\s*"([^"]+)"/, 1]
   s.summary          = 'Blux iOS SDK.'
